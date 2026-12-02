@@ -16,7 +16,8 @@ def ffmpeg(args: list[str], *, info: bool = False) -> str:
     command = [get_ffmpeg_exe(), "-hide_banner", "-nostdin", "-nostats", "-n",
                "-loglevel", "info" if info else "error", *map(str, args)]
     result = subprocess.run(command, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                            encoding="utf-8", errors="replace")
+                            encoding="utf-8", errors="replace",
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if result.returncode:
         raise RuntimeError(f"FFmpeg failed ({result.returncode}):\n{result.stderr[-2000:]}")
     return result.stderr
