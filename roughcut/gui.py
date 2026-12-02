@@ -140,9 +140,10 @@ class DropWindow:
 
     def export(self, clips):
         try:
-            folder = edit_clips(clips, self.output, self.cache,
+            warnings = []
+            folder = edit_clips(clips, self.output, self.cache, warning=warnings.append,
                                 progress=lambda msg: self.events.put(("status", msg)))
-            self.events.put(("done", folder / "finished.mp4"))
+            self.events.put(("done", (folder / "finished.mp4", warnings)))
         except Exception as exc:
             self.events.put(("error", str(exc)))
 
@@ -162,8 +163,8 @@ class DropWindow:
             for button in (self.drop, self.clear, self.action):
                 button.configure(state="normal")
             if kind == "done":
-                self.video = value
-                self.status.configure(text=f"Video ready\n{value}")
+                self.video, warnings = value
+                self.status.configure(text="\n".join(["Video ready", str(self.video), *warnings]))
                 self.action.configure(text="Open video")
                 if self.close_after_export:
                     self.root.destroy()

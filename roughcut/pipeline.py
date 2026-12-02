@@ -40,7 +40,8 @@ def announce(message: str) -> None:
 
 
 def edit_clips(paths: Iterable[Path], output_dir: Path, cache: Path,
-               progress: Callable[[str], None] = announce) -> Path:
+               progress: Callable[[str], None] = announce,
+               warning: Callable[[str], None] = announce) -> Path:
     """Process the selected files in place as read-only inputs. Return the published edit folder."""
     from . import media, models
     from .observer import BUILD, MODEL
@@ -106,4 +107,6 @@ def edit_clips(paths: Iterable[Path], output_dir: Path, cache: Path,
         }
         (stage / "edit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         stage.rename(final)
+    if reviewer.unavailable or any(r.get("incomplete") for r in reviewer.records):
+        warning("Picture and sound review could not finish for some cuts. Those sections were kept. See edit.json.")
     return final

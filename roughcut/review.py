@@ -1,4 +1,5 @@
 """Check a proposed removal against time-aligned picture and sound."""
+import http.client
 import io
 import wave
 from fractions import Fraction
@@ -28,6 +29,7 @@ def picture_window(path: Path, start: int, end: int, frames: int):
     stop = min(frames, end + FPS // 3)
     indices = [start + (end - start - 1) * i // 3 for i in range(4)]
     panels, best_change = {}, 0.0
+    peak, peak_index, peak_score = None, None, 0.0
     previous = anchor = None
     expected = first
     with av.open(str(path)) as movie:
@@ -45,7 +47,10 @@ def picture_window(path: Path, start: int, end: int, frames: int):
                 panels[index] = frame.reformat(width=400, height=225, format="rgb24").to_image()
             tiny = frame.reformat(width=128, height=72, format="rgb24").to_ndarray().astype(np.int16)
             if previous is not None:
-                best_change = max(best_change, change_score(previous, tiny), change_score(anchor, tiny))
+                from_first = change_score(anchor, tiny)
+                best_change = max(best_change, change_score(previous, tiny), from_first)
+                if start < index < end - 1 and from_first >= CHANGE_LIMIT and from_first > peak_score:
+                    peak, peak_index, peak_score = frame, index, from_first
             else:
                 anchor = tiny
             previous = tiny
@@ -54,6 +59,12 @@ def picture_window(path: Path, start: int, end: int, frames: int):
                 break
     if expected != stop:
         raise ValueError("Could not read the complete picture interval.")
+    if peak is not None and peak_index not in indices:
+        # Give even a one-frame reveal a place in the four pictures sent to the model.
+        slot = min((1, 2), key=lambda i: abs(indices[i] - peak_index))
+        indices[slot] = peak_index
+        indices.sort()
+        panels[peak_index] = peak.reformat(width=400, height=225, format="rgb24").to_image()
     sheet = Image.new("RGB", (800, 450))
     for i, index in enumerate(indices):
         sheet.paste(panels[index], ((i % 2) * 400, (i // 2) * 225))
@@ -133,7 +144,12 @@ class CutReviewer:
                 jpeg, indices, change = picture_window(self.masters / source.media_name, lo, hi, source.frames)
                 wav = sound_window(self.work / f"voice-{index+1}.wav", lo, hi)
                 window.update(sample_frames=indices, max_picture_change=round(change, 2))
-                observed = self.observer.observe(jpeg, wav, proposal)
+                try:
+                    observed = self.observer.observe(jpeg, wav, proposal)
+                except (OSError, RuntimeError, http.client.HTTPException) as exc:
+                    self.unavailable = str(exc)
+                    self.observer.close()
+                    raise
                 window.update(observed)
                 if change >= CHANGE_LIMIT:
                     record["reason"] = "visible change between frames"
@@ -146,6 +162,7 @@ class CutReviewer:
                     record["reason"] = "model protected this interval"
                     return False
             except Exception as exc:
+                record["incomplete"] = True
                 record["reason"] = f"Incomplete review: {exc}"
                 self.progress(f"Keeping interval at {lo / FPS:.1f}s: {exc}")
                 return False
