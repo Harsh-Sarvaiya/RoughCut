@@ -9,7 +9,7 @@ from pathlib import Path
 import av
 from imageio_ffmpeg import get_ffmpeg_exe
 
-from .types import Cut, FPS, SAMPLE_RATE, Source
+from .types import Cut, FPS, SAMPLE_RATE, SILENCE_DBFS, Source
 
 
 def ffmpeg(args: list[str], *, info: bool = False) -> str:
@@ -89,7 +89,7 @@ def conform(original: Path, master: Path) -> tuple[int, bool]:
 
 def speech_audio(master: Path, wav: Path, seconds: float) -> list[tuple[float, float]]:
     # Test both stereo channels before downmixing. Opposite phase must not count as silence.
-    log = ffmpeg(["-i", master, "-map", "0:a:0", "-af", "silencedetect=n=-42dB:d=0.12",
+    log = ffmpeg(["-i", master, "-map", "0:a:0", "-af", f"silencedetect=n={SILENCE_DBFS}dB:d=0.12",
                   "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", wav], info=True)
     quiet = []
     start = None

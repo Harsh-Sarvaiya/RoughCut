@@ -109,6 +109,22 @@ class ConservativeReview(unittest.TestCase):
 
 
 class ModelReplies(unittest.TestCase):
+    def test_a_clear_signal_overrules_a_quiet_model_vote(self):
+        observer = LocalObserver(Path("."), Path("."), print)
+        observer.process = Mock()
+        observer.process.poll.return_value = None
+        wav = io.BytesIO()
+        with wave.open(wav, "wb") as recording:
+            recording.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            recording.writeframes(np.array([0, -32768, 45, 0], dtype="<i2").tobytes())
+        answer = json.dumps(dict(sound="quiet", classification="trim", observation="Still view."))
+        reply = {"choices": [{"finish_reason": "stop", "message": {"content": answer}}]}
+        with patch.object(observer, "_request", return_value=reply):
+            result = observer.observe(b"jpeg", wav.getvalue(), "confirmed silence")
+        self.assertEqual(result["model_sound"], "quiet")
+        self.assertEqual(result["sound"], "speech_or_sound")
+        self.assertEqual(result["peak_pcm16"], 32768)
+
     def test_partial_or_unrecognized_responses_cannot_authorize_a_cut(self):
         observer = LocalObserver(Path("."), Path("."), print)
         observer.process = Mock()

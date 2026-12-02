@@ -4,6 +4,7 @@ from pathlib import Path
 
 FPS = 30
 SAMPLE_RATE = 48_000
+SILENCE_DBFS = -42
 
 
 @dataclass(frozen=True)

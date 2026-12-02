@@ -14,7 +14,10 @@ import time
 import wave
 import zipfile
 
+import numpy as np
+
 from .models import model_dir, verified_asset
+from .types import SILENCE_DBFS
 
 MODEL = "Gemma 4 E2B it Q4_0"
 BUILD = "b11000"
@@ -125,12 +128,17 @@ class LocalObserver:
             raise RuntimeError("Local reviewer stopped.")
         prompt = RESTART_PROMPT if reason == "spoken restart cue" else PAUSE_PROMPT
         with wave.open(io.BytesIO(audio), "rb") as recording:
-            samples = recording.readframes(recording.getnframes())
-            if not samples:
+            if (recording.getsampwidth(), recording.getnchannels()) != (2, 1):
+                raise ValueError("Expected mono 16-bit review sound.")
+            samples = np.frombuffer(recording.readframes(recording.getnframes()), dtype="<i2")
+            if not samples.size:
                 raise ValueError("The review recording was empty.")
-            silent = not any(samples)
-        if silent:
+            peak = max(int(samples.max()), -int(samples.min()))
+        above_silence = peak > 32768 * 10 ** (SILENCE_DBFS / 20)
+        if peak == 0:
             prompt += " Every sound sample in this interval is zero. Assess the pictures with silent audio."
+        elif above_silence:
+            prompt += " The recording contains an audible signal. Listen for its source."
         jpeg = base64.b64encode(pictures).decode("ascii")
         wav = base64.b64encode(audio).decode("ascii")
         content = [{"type": "text", "text": prompt},
@@ -149,9 +157,14 @@ class LocalObserver:
                 or answer.get("sound") not in SOUNDS
                 or not isinstance(answer.get("observation"), str) or not answer["observation"].strip()):
             raise ValueError("Local reviewer gave an unreadable answer.")
-        return {"sound": "quiet" if silent else answer["sound"],
-                "sound_basis": "zero-valued samples" if silent else "model", "model_sound": answer["sound"],
-                "classification": answer["classification"],
+        sound, basis = answer["sound"], "model"
+        if peak == 0:
+            sound, basis = "quiet", "zero-valued samples"
+        elif above_silence and sound == "quiet":
+            # A missed word or beep cannot become silence just because the model missed it.
+            sound, basis = "speech_or_sound", "signal above silence threshold"
+        return {"sound": sound, "sound_basis": basis, "peak_pcm16": peak,
+                "model_sound": answer["sound"], "classification": answer["classification"],
                 "observation": answer["observation"][:500]}
 
     def close(self):

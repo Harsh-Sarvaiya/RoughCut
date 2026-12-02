@@ -60,7 +60,7 @@ class RealEdit(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             self.check_edit(Path(tmp))
 
-    def test_model_hears_speech_with_an_unchanged_picture(self):
+    def test_audible_speech_is_protected_with_an_unchanged_picture(self):
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp)
             clips, _ = make_pair(work)
@@ -79,7 +79,8 @@ class RealEdit(unittest.TestCase):
                 observer.close()
             self.assertEqual(silence["sound"], "quiet", silence)
             self.assertEqual(silence["sound_basis"], "zero-valued samples")
-            self.assertEqual(voice["sound_basis"], "model")
+            self.assertGreater(voice["peak_pcm16"], 260)
+            self.assertTrue(voice["observation"].strip())
             self.assertEqual(voice["sound"], "speech_or_sound", voice)
 
     def check_edit(self, work):
