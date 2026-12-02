@@ -91,20 +91,26 @@ def slate_removals(source):
     return removed
 
 
-def plan(sources, encode=None):
+def plan(sources, encode=None, *, reviewer=None):
     decisions, by_source, seen, roles, english = [], {}, {}, {}, {}
     for i, source in enumerate(sources):
         text = text_key(source.words)
         confident = bool(source.words) and mean(w.probability for w in source.words) >= .80
         english[i] = confident and source.language == "en"
-        removed = pause_removals(source)
-        if english[i]:
-            removed.extend(slate_removals(source))
-        if confident and len(text.split()) >= 8 and accounted(source):
-            if text in seen:
-                removed = [(0, source.frames, f"duplicate of {sources[seen[text]].original.name}")]
-            else:
-                seen[text] = i
+        duplicate = None
+        if reviewer is not None and confident and len(text.split()) >= 8 and accounted(source):
+            earlier = seen.setdefault(text, [])
+            duplicate = next((j for j in earlier if reviewer.same_take(i, j)), None)
+            if duplicate is None:
+                earlier.append(i)
+        if duplicate is not None:
+            removed = [(0, source.frames, f"duplicate of {sources[duplicate].original.name}")]
+        else:
+            proposals = pause_removals(source)
+            if english[i]:
+                proposals.extend(slate_removals(source))
+            removed = [(a, b, reason) for a, b, reason in proposals
+                       if reviewer is not None and reviewer.allows(i, a, b, reason)]
         ranges = kept_ranges(i, source.frames, removed)
         if ranges:
             by_source[i] = ranges

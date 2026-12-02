@@ -43,6 +43,8 @@ def edit_clips(paths: Iterable[Path], output_dir: Path, cache: Path,
                progress: Callable[[str], None] = announce) -> Path:
     """Process the selected files in place as read-only inputs. Return the published edit folder."""
     from . import media, models
+    from .observer import BUILD, MODEL
+    from .review import CHANGE_LIMIT, CutReviewer
 
     output_dir, cache = output_dir.resolve(), cache.resolve()
     clips = sorted(dict.fromkeys(Path(p).resolve() for p in paths), key=natural_key)
@@ -75,7 +77,6 @@ def edit_clips(paths: Iterable[Path], output_dir: Path, cache: Path,
                         whisper = models.load_whisper(cache)
                     progress(f"Transcribing clip {i} of {len(clips)}: {path.name}")
                     words, language = models.transcribe(whisper, wav, frames / FPS)
-                    wav.unlink()
                 if not words:
                     progress(f"Keeping {path.name} in full (no timed speech).")
                 sources.append(Source(path, master.name, frames, words, quiet, language))
@@ -83,7 +84,11 @@ def edit_clips(paths: Iterable[Path], output_dir: Path, cache: Path,
                 raise RuntimeError(f"Could not process {path.name}: {exc}") from exc
         del whisper
         progress("Choosing takes and arranging clips...")
-        cuts, decisions = plan(sources, lambda texts: models.topic_vectors(cache, texts))
+        reviewer = CutReviewer(sources, masters, work, cache, progress)
+        try:
+            cuts, decisions = plan(sources, lambda texts: models.topic_vectors(cache, texts), reviewer=reviewer)
+        finally:
+            reviewer.observer.close()
         if not cuts:
             raise RuntimeError("The edit is empty. Review the input clips.")
         total = sum(c.frames for c in cuts)
@@ -96,6 +101,8 @@ def edit_clips(paths: Iterable[Path], output_dir: Path, cache: Path,
                              frames=s.frames, language=s.language, words=[asdict(w) for w in s.words])
                         for s in sources],
             "cuts": [asdict(c) for c in cuts], "decisions": decisions,
+            "audiovisual_review": {"model": MODEL, "llama_cpp": BUILD, "change_limit": CHANGE_LIMIT,
+                                   "unavailable": reviewer.unavailable, "candidates": reviewer.records},
         }
         (stage / "edit.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         stage.rename(final)

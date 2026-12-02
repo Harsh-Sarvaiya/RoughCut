@@ -20,21 +20,27 @@ PACKAGES = {
     "Windows": ("win-cpu-x64.zip", "b6f6896d2e98c8af9ec89b2e05db05f469f295019a62446aa7472ce2b52abb29"),
     "Linux": ("ubuntu-x64.tar.gz", "b11fb94cb1f42dfd1db0833427f194185e590e5b93b586d43ef8abbb0c74e861"),
 }
+SOUNDS = ["quiet", "speech_or_sound", "restart_only", "uncertain"]
 SCHEMA = {
     "type": "object",
-    "properties": {"classification": {"type": "string", "enum": ["keep", "trim", "uncertain"]},
+    "properties": {"sound": {"type": "string", "enum": SOUNDS},
+                   "classification": {"type": "string", "enum": ["keep", "trim", "uncertain"]},
                    "observation": {"type": "string"}},
-    "required": ["classification", "observation"], "additionalProperties": False,
+    "required": ["sound", "classification", "observation"], "additionalProperties": False,
 }
-PAUSE_PROMPT = (
-    "You are reviewing one quiet interval for a video editor. The four pictures show this interval "
+SOUND_PROMPT = (
+    "Listen first. Mark any words or distinct sounds as speech_or_sound, a filming request to "
+    "start over as restart_only, and silence or room tone as quiet. "
+)
+PAUSE_PROMPT = SOUND_PROMPT + (
+    "You are reviewing a possible cut for a video editor. The four pictures show this interval "
     "in time order, from top left to bottom right. The audio is from the same interval. "
     "If the display changes, a demonstration unfolds, there is meaningful speech or sound, "
     "or you are unsure, keep it. If it is an uneventful silent wait on the same view, it is safe "
     "to trim. Answer with a classification and one short factual observation comparing the "
-    "earliest and latest views."
+    "earliest and latest views in under 15 words."
 )
-RESTART_PROMPT = (
+RESTART_PROMPT = SOUND_PROMPT + (
     "These four panels show one take in time order. Listen to the accompanying recording. "
     "Trim only if the sound is clearly just a filming instruction to start over and the "
     "pictures show nothing important. Keep a gesture, a demonstration, a change on the display, "
@@ -92,7 +98,7 @@ class LocalObserver:
                 "--mmproj", str(weights / "mmproj-gemma-4-E2B-it-Q8_0.gguf"),
                 "--host", "127.0.0.1", "--port", str(self.port), "--api-key", self.key,
                 "--alias", self.alias, "--offline", "--no-webui", "--no-warmup",
-                "--reasoning", "off", "-ngl", "0", "--no-mmproj-offload", "-np", "1",
+                "--reasoning", "off", "--reasoning-budget", "0", "-ngl", "0", "--no-mmproj-offload", "-np", "1",
                 "-c", "3072", "--image-max-tokens", "280", "-t", str(min(5, os.cpu_count() or 1))]
         self.process = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL,
@@ -122,7 +128,7 @@ class LocalObserver:
                    {"type": "input_audio", "input_audio": {"format": "wav", "data": wav}}]
         response = self._request("/v1/chat/completions", {
             "model": self.alias, "messages": [{"role": "user", "content": content}],
-            "temperature": 0, "seed": 1, "max_tokens": 128,
+            "temperature": 0, "seed": 1, "max_tokens": 256,
             "response_format": {"type": "json_schema", "json_schema": {"name": "review", "schema": SCHEMA}},
         })
         choice = response["choices"][0]
@@ -130,9 +136,11 @@ class LocalObserver:
             raise ValueError("Local reviewer gave an incomplete answer.")
         answer = json.loads(choice["message"]["content"])
         if (not isinstance(answer, dict) or answer.get("classification") not in ("keep", "trim", "uncertain")
+                or answer.get("sound") not in SOUNDS
                 or not isinstance(answer.get("observation"), str) or not answer["observation"].strip()):
             raise ValueError("Local reviewer gave an unreadable answer.")
-        return {"classification": answer["classification"], "observation": answer["observation"][:500]}
+        return {"sound": answer["sound"], "classification": answer["classification"],
+                "observation": answer["observation"][:500]}
 
     def close(self):
         if self.process is not None and self.process.poll() is None:
