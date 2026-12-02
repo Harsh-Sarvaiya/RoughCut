@@ -21,7 +21,7 @@ class MediaWindows(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "demo.mp4"
             with av.open(str(path), "w") as output:
-                stream = output.add_stream("libx264", rate=FPS)
+                stream = output.add_stream("mpeg4", rate=FPS)
                 stream.width, stream.height, stream.pix_fmt = 256, 144, "yuv420p"
                 for index in range(60):
                     pixels = np.zeros((144, 256, 3), dtype="uint8")
@@ -113,9 +113,13 @@ class ModelReplies(unittest.TestCase):
         observer = LocalObserver(Path("."), Path("."), print)
         observer.process = Mock()
         observer.process.poll.return_value = None
+        wav = io.BytesIO()
+        with wave.open(wav, "wb") as sound:
+            sound.setparams((1, 2, 16000, 0, "NONE", "not compressed"))
+            sound.writeframes(bytes(3200))
         for finish, content in [("length", "{}"), ("stop", "{}"), ("stop", "no"),
                                 ("stop", json.dumps(dict(sound="unknown", observation="ok", classification="trim")))]:
             with self.subTest(finish=finish, content=content):
                 reply = {"choices": [{"finish_reason": finish, "message": {"content": content}}]}
                 with patch.object(observer, "_request", return_value=reply), self.assertRaises(ValueError):
-                    observer.observe(b"", b"", "confirmed silence")
+                    observer.observe(b"", wav.getvalue(), "confirmed silence")

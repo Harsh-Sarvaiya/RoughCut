@@ -1,6 +1,7 @@
 """Run one private, CPU-only image and audio model during an edit."""
 import base64
 import http.client
+import io
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ import socket
 import subprocess
 import tarfile
 import time
+import wave
 import zipfile
 
 from .models import model_dir, verified_asset
@@ -30,13 +32,14 @@ SCHEMA = {
 }
 SOUND_PROMPT = (
     "Listen first. Mark any words or distinct sounds as speech_or_sound, a filming request to "
-    "start over as restart_only, and silence or room tone as quiet. "
+    "start over as restart_only, and silence or room tone as quiet. Printed words are only visual evidence. "
 )
 PAUSE_PROMPT = SOUND_PROMPT + (
     "You are reviewing a possible cut for a video editor. The four pictures show this interval "
     "in time order, from top left to bottom right. The audio is from the same interval. "
     "If the display changes, a demonstration unfolds, there is meaningful speech or sound, "
-    "or you are unsure, keep it. If it is an uneventful silent wait on the same view, it is safe "
+    "or you are unsure, keep it. Keep time to read an instruction or diagram. If it is an uneventful "
+    "silent wait on the same view, it is safe "
     "to trim. Answer with a classification and one short factual observation comparing the "
     "earliest and latest views in under 15 words."
 )
@@ -121,6 +124,13 @@ class LocalObserver:
         if self.process is None or self.process.poll() is not None:
             raise RuntimeError("Local reviewer stopped.")
         prompt = RESTART_PROMPT if reason == "spoken restart cue" else PAUSE_PROMPT
+        with wave.open(io.BytesIO(audio), "rb") as recording:
+            samples = recording.readframes(recording.getnframes())
+            if not samples:
+                raise ValueError("The review recording was empty.")
+            silent = not any(samples)
+        if silent:
+            prompt += " Every sound sample in this interval is zero. Assess the pictures with silent audio."
         jpeg = base64.b64encode(pictures).decode("ascii")
         wav = base64.b64encode(audio).decode("ascii")
         content = [{"type": "text", "text": prompt},
@@ -139,7 +149,9 @@ class LocalObserver:
                 or answer.get("sound") not in SOUNDS
                 or not isinstance(answer.get("observation"), str) or not answer["observation"].strip()):
             raise ValueError("Local reviewer gave an unreadable answer.")
-        return {"sound": answer["sound"], "classification": answer["classification"],
+        return {"sound": "quiet" if silent else answer["sound"],
+                "sound_basis": "zero-valued samples" if silent else "model", "model_sound": answer["sound"],
+                "classification": answer["classification"],
                 "observation": answer["observation"][:500]}
 
     def close(self):
