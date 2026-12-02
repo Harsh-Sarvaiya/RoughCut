@@ -1,0 +1,32 @@
+name: Windows edit
+on:
+  push:
+    paths:
+      - "roughcut/**"
+      - "tests/**"
+      - "requirements.txt"
+      - "*.cmd"
+      - ".github/workflows/windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  edit:
+    runs-on: windows-2022
+    timeout-minutes: 35
+    env:
+      ROUGHCUT_TEST_MODELS: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Install the desktop dependencies
+        run: |
+          python -m venv .venv
+          .\.venv\Scripts\python.exe -m roughcut.setup_env
+      - name: Run the tests and export the sample edit
+        run: .\.venv\Scripts\python.exe -m unittest discover -v
