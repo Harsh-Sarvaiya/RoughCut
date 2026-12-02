@@ -67,7 +67,7 @@ flowchart TD
 
 ## Run the tests
 
-After setup, run the small checks with `.\.venv\Scripts\python.exe -m unittest discover -v`. To also make a real edit with Whisper and Gemma, run the following in PowerShell. The test creates its own clips, checks the green frame in the finished MP4, matches the timeline to the edit, and verifies the original files by checksum.
+After setup, run the small checks with `.\.venv\Scripts\python.exe -m unittest discover -v`. To also make a real edit with Whisper and Gemma, run the following in PowerShell. The test creates its own clips, checks the green frame in the finished MP4, matches the timeline to the edit, and verifies the original files by checksum. On a desktop it also drops a clip into the window and presses **Go**.
 
 ```powershell
 $env:ROUGHCUT_TEST_MODELS = "1"
