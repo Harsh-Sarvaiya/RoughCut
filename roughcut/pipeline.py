@@ -8,7 +8,6 @@ from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 
-from . import media, models
 from .planner import plan
 from .timeline import write_timeline
 from .types import FPS, Source
@@ -43,6 +42,8 @@ def announce(message: str) -> None:
 def edit_clips(paths: Iterable[Path], output_dir: Path, cache: Path,
                progress: Callable[[str], None] = announce) -> Path:
     """Process the selected files in place as read-only inputs. Return the published edit folder."""
+    from . import media, models
+
     output_dir, cache = output_dir.resolve(), cache.resolve()
     clips = sorted(dict.fromkeys(Path(p).resolve() for p in paths), key=natural_key)
     if not clips:
