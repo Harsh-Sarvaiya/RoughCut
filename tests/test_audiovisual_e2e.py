@@ -112,7 +112,8 @@ class RealEdit(unittest.TestCase):
                 self.assertEqual(root.tk.call(event + "HandlePosition", target, "test-source", (), x, y, "copy"), "copy")
                 root.tk.call(event + "SetDroppedData", data)
                 self.assertEqual(root.tk.call(event + "HandleDrop", target, "test-source", (), x, y, 0), "copy")
-                self.assertEqual(window.clips, [clip])
+                self.assertEqual(len(window.clips), 1)
+                self.assertTrue(window.clips[0].samefile(clip))
                 with patch("roughcut.gui.messagebox.showerror") as error:
                     window.action.invoke()
                     limit = time.monotonic() + 240
