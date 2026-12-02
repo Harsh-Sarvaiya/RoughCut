@@ -1,5 +1,7 @@
 """Return only actual source ranges. Acoustics and timestamps must agree on silence."""
 import math
+import re
+from statistics import mean
 
 from .types import Cut, FPS, Source
 
@@ -46,11 +48,94 @@ def kept_ranges(index: int, frames: int, removed: list[tuple[int, int, str]]) ->
     return cuts
 
 
+def text_key(words):
+    return " ".join(w.text.casefold().strip(".,!?;:") for w in words).strip()
+
+
+def accounted(source):
+    """An untranscribed audible stretch vetoes deletion of a whole take."""
+    spans = sorted(source.quiet + [(w.start - .30, w.end + .30) for w in source.words])
+    cursor = 0.0
+    for start, end in spans:
+        if start > cursor + .15:
+            return False
+        cursor = max(cursor, end)
+    return cursor >= source.seconds - .15
+
+
+def role(text):
+    if re.match(r"^(welcome (back|to)|in this video|today we will)", text):
+        return 0
+    if re.match(r"^(thanks for watching|thank you for watching|to sum up|in conclusion)", text):
+        return 100
+    numbers = "one two three four five six seven eight nine ten".split()
+    match = re.match(r"^step (\w+)\b", text)
+    if match:
+        n = match[1]
+        if n in numbers:
+            return numbers.index(n) + 2
+        if n in [str(i) for i in range(1, 11)]:
+            return int(n) + 1
+    return 50
+
+
+def slate_removals(source):
+    # A complete production instruction between two measured gaps, with speech after it.
+    removed = []
+    for (_, left), (right, _) in zip(source.quiet, source.quiet[1:]):
+        words = [w for w in source.words if left - .12 <= (w.start + w.end) / 2 <= right + .12]
+        if (text_key(words) in {"cut that", "scratch that", "let me start over", "let me try that again"}
+                and all(w.probability >= .75 for w in words)
+                and any(w.start > right for w in source.words)):
+            removed.append((max(0, math.floor(left * FPS)), min(source.frames, math.ceil(right * FPS)), "spoken restart cue"))
+    return removed
+
+
 def plan(sources, encode=None):
-    cuts, decisions = [], []
+    decisions, by_source, seen, roles, english = [], {}, {}, {}, {}
     for i, source in enumerate(sources):
+        text = text_key(source.words)
+        confident = bool(source.words) and mean(w.probability for w in source.words) >= .80
+        english[i] = confident and source.language == "en"
         removed = pause_removals(source)
-        cuts.extend(kept_ranges(i, source.frames, removed))
-        for start, end, reason in removed:
-            decisions.append(dict(source=i, start=start, end=end, reason=reason))
-    return cuts, decisions
+        if english[i]:
+            removed.extend(slate_removals(source))
+        if confident and len(text.split()) >= 8 and accounted(source):
+            if text in seen:
+                removed = [(0, source.frames, f"duplicate of {sources[seen[text]].original.name}")]
+            else:
+                seen[text] = i
+        ranges = kept_ranges(i, source.frames, removed)
+        if ranges:
+            by_source[i] = ranges
+            roles[i] = role(text) if english[i] else 50
+        decisions.extend(dict(source=i, start=a, end=b, reason=r) for a,b,r in removed)
+    order = list(by_source)
+    start = 0
+    while start < len(order):
+        if not english[order[start]]:
+            start += 1
+            continue
+        end = start + 1
+        while end < len(order) and english[order[end]]:
+            end += 1
+        group = order[start:end]
+        group.sort(key=lambda i: 0 if roles[i] == 0 else 2 if roles[i] == 100 else 1)
+        steps = iter(sorted([i for i in group if 1 < roles[i] < 50], key=roles.get))
+        group = [next(steps) if 1 < roles[i] < 50 else i for i in group]
+        if encode and len(group) >= 3 and sum(roles[i] == 50 for i in group) >= 2:
+            texts = [text_key(part) for i in group for part in (sources[i].words[:35], sources[i].words[-35:])]
+            vec = encode(texts)
+            positions = {i:k*2 for k,i in enumerate(group)}
+            for k in range(1,len(group)-1):
+                a,b = group[k:k+2]
+                if roles[a] == roles[b] == 50:
+                    tail = vec[positions[group[k-1]]+1]
+                    current, alternate = tail @ vec[positions[a]], tail @ vec[positions[b]]
+                    if alternate >= .58 and alternate > current + .20:
+                        group[k:k+2] = [b,a]
+        if group != order[start:end]:
+            decisions.append(dict(reason="transcript-guided order", before=order[start:end], after=group))
+        order[start:end] = group
+        start = end
+    return [cut for i in order for cut in by_source[i]], decisions
